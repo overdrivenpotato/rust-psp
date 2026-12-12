@@ -232,6 +232,7 @@ pub enum LogicalOperation {
 
 /// Texture Filter
 #[repr(u32)]
+#[derive(Debug, Clone, Copy)]
 pub enum TextureFilter {
     Nearest = 0,
     Linear = 1,
@@ -252,6 +253,7 @@ pub enum TextureMapMode {
 
 /// Texture Level Mode
 #[repr(u32)]
+#[derive(Debug, Clone, Copy)]
 pub enum TextureLevelMode {
     Auto = 0,
     Const = 1,
@@ -259,8 +261,8 @@ pub enum TextureLevelMode {
 }
 
 /// Texture Projection Map Mode
-#[derive(Debug, Clone, Copy)]
 #[repr(u32)]
+#[derive(Debug, Clone, Copy)]
 pub enum TextureProjectionMapMode {
     Position = 0,
     Uv = 1,
@@ -270,6 +272,7 @@ pub enum TextureProjectionMapMode {
 
 /// Wrap Mode
 #[repr(u32)]
+#[derive(Debug, Clone, Copy)]
 pub enum GuTexWrapMode {
     /// The texture repeats after crossing the border
     Repeat = 0,
@@ -280,6 +283,7 @@ pub enum GuTexWrapMode {
 
 /// Front Face Direction
 #[repr(u32)]
+#[derive(Debug, Clone, Copy)]
 pub enum FrontFaceDirection {
     Clockwise = 0,
     CounterClockwise = 1,
