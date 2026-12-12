@@ -20,7 +20,7 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     env:
-      RUSTUP_TOOLCHAIN: nightly-2026-08-26
+      RUSTUP_TOOLCHAIN: nightly-2026-12-11
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
