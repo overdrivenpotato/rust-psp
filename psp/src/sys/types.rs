@@ -271,3 +271,12 @@ pub union ScePspMatrix4 {
     pub f: [[f32; 4usize]; 4usize],
     pub i: [[i32; 4usize]; 4usize],
 }
+
+#[repr(C, align(16))]
+#[derive(Debug, Copy, Clone)]
+pub struct ScePspFQuaternion {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
