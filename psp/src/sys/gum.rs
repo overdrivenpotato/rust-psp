@@ -1,7 +1,7 @@
 use crate::sys::{
     self,
     vfpu_context::{Context, MatrixSet},
-    MatrixMode, ScePspFMatrix4, ScePspFVector3, ScePspFVector4,
+    MatrixMode, ScePspFMatrix4, ScePspFVector3, ScePspFVector4, ScePspFQuaternion,
 };
 use core::{ffi::c_void, mem::MaybeUninit};
 
@@ -573,6 +573,51 @@ pub unsafe extern "C" fn sceGumRotateZYX(v: &ScePspFVector3) {
     sceGumRotateY(v.y);
     sceGumRotateX(v.x);
 }
+
+/// Rotate using a Quaternion (x, y, z, w)
+///
+/// # Parameters
+///
+/// - `q`: [`ScePspFQuaternion`] rotation
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn sceGumRotate(q: &ScePspFQuaternion) {
+    get_context().prepare(MatrixSet::VMAT3, MatrixSet::VMAT0 | MatrixSet::VMAT1);
+
+    vfpu_asm!(
+        // Load q = [qx, qy, qz, qw] into C100 and conjugate q* = [-qx, -qy, -qz, qw] into C110
+        "lv.q C100, {}",
+        "vneg.t C110, C100",
+        "vmov.s S113, S103",
+
+        // Initialize M000 as 4x4 identity
+        "vmidt.q M000",
+
+        // Column 0: C000 = (q * C000) * q*
+        "vqmul.q C120, C100, C000",
+        "vqmul.q C000, C120, C110",
+
+        // Column 1: C010 = (q * C010) * q*
+        "vqmul.q C120, C100, C010",
+        "vqmul.q C010, C120, C110",
+
+        // Column 2: C020 = (q * C020) * q*
+        "vqmul.q C120, C100, C020",
+        "vqmul.q C020, C120, C110",
+
+        // Multiply M100 = M300 * M000 and store back to M300
+        "vmmul.q M100, M300, M000",
+        "vmmov.q M300, M100",
+
+        in(reg) q,
+        options(nostack),
+    );
+
+    CURRENT_MATRIX_UPDATE = 1;
+}
+
+
+
 
 /// Scale matrix
 ///
