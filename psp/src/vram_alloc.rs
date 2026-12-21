@@ -7,8 +7,11 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 type VramAllocator = SimpleVramAllocator;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct VramAllocatorInUseError {}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct OutOfMemoryError {}
 
 static mut VRAM_ALLOCATOR: VramAllocatorSingleton = VramAllocatorSingleton {
     alloc: Some(VramAllocator::new()),
@@ -86,25 +89,24 @@ impl SimpleVramAllocator {
         self.offset.store(0, Ordering::Relaxed);
     }
 
-    // TODO: return a Result instead of panicking
     /// Allocates `size` bytes of VRAM
     ///
     /// The returned VRAM chunk has the same lifetime as the
     /// [`SimpleVramAllocator`] borrow (i.e. `&self`) that allocated it.
-    pub fn alloc(&self, size: u32) -> VramMemChunk<'_> {
+    pub fn alloc(&self, size: u32) -> Result<VramMemChunk<'_>, OutOfMemoryError> {
         let old_offset = self.offset.load(Ordering::Relaxed);
         let new_offset = old_offset + size;
         self.offset.store(new_offset, Ordering::Relaxed);
 
         if new_offset > self.total_mem() {
-            panic!("Total VRAM size exceeded!");
+            return Err(OutOfMemoryError{})
         }
 
-        VramMemChunk::new(old_offset, size)
+        Ok(VramMemChunk::new(old_offset, size))
     }
 
     // TODO: ensure 16-bit alignment?
-    pub fn alloc_sized<T: Sized>(&self, count: u32) -> VramMemChunk<'_> {
+    pub fn alloc_sized<T: Sized>(&self, count: u32) -> Result<VramMemChunk<'_>, OutOfMemoryError> {
         let size = size_of::<T>() as u32;
         self.alloc(count * size)
     }
@@ -114,20 +116,19 @@ impl SimpleVramAllocator {
         width: u32,
         height: u32,
         psm: TexturePixelFormat,
-    ) -> VramMemChunk<'_> {
+    ) -> Result<VramMemChunk<'_>, OutOfMemoryError> {
         let size = get_memory_size(width, height, psm);
         self.alloc(size)
     }
 
     // TODO: write, or write_volatile?
-    // TODO: result instead of unwrap?
     // TODO: Keep track of the allocated chunk
     // TODO: determine unsafety of this
-    pub unsafe fn move_to_vram<T: Sized>(&mut self, obj: T) -> &mut T {
+    pub unsafe fn move_to_vram<T: Sized>(&mut self, obj: T) -> Result<&mut T, OutOfMemoryError> {
         let chunk = self.alloc_sized::<T>(1);
-        let ptr = chunk.as_mut_ptr_direct_to_vram() as *mut T;
+        let ptr = chunk?.as_mut_ptr_direct_to_vram() as *mut T;
         ptr.write(obj);
-        ptr.as_mut().unwrap()
+        Ok(ptr.as_mut().unwrap())
     }
 
     fn total_mem(&self) -> u32 {
@@ -162,6 +163,8 @@ fn get_memory_size(width: u32, height: u32, psm: TexturePixelFormat) -> u32 {
 
         TexturePixelFormat::Psm8888 | TexturePixelFormat::PsmT32 => 4 * width * height,
 
-        _ => unimplemented!(),
+        TexturePixelFormat::PsmDxt1 => width * height / 2,
+        TexturePixelFormat::PsmDxt3 
+        | TexturePixelFormat::PsmDxt5 => 1 * width * height,
     }
 }
