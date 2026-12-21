@@ -1466,7 +1466,7 @@ pub unsafe extern "C" fn sceGuInit() {
     SETTINGS.swap_buffers_callback = None;
     SETTINGS.swap_buffers_behaviour = super::display::DisplaySetBufSync::Immediate;
 
-    GE_EDRAM_ADDRESS = sys::sceGeEdramGetAddr().cast::<c_void>();
+    GE_EDRAM_ADDRESS = 0x0400_0000u32 as *mut c_void;
 
     GE_LIST_EXECUTED[0] = sys::sceGeListEnQueue(
         (&INIT_LIST as *const _ as u32 & 0x1fffffff) as *const _,

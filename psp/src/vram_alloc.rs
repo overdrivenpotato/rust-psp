@@ -148,7 +148,7 @@ fn vram_start_addr_zero() -> *mut u8 {
 }
 
 fn vram_start_addr_direct() -> *mut u8 {
-    unsafe { sceGeEdramGetAddr() }
+    0x0400_0000 as *mut u8
 }
 
 fn get_memory_size(width: u32, height: u32, psm: TexturePixelFormat) -> u32 {
