@@ -298,11 +298,9 @@ impl Mixer {
     /// (interleaved stereo).
     pub fn mix_into(&self, output: &mut [i16]) {
         // Clear the output buffer
-        for sample in output.iter_mut() {
-            *sample = 0;
-        }
+        output.fill(0);
 
-        let master_vol = self.master_volume.load(Ordering::Relaxed) as i32;
+        let master_vol = self.master_volume.load(Ordering::Relaxed) as i64;
         let mut channels = self.channels.lock();
 
         for ch in channels.iter_mut() {
@@ -310,51 +308,63 @@ impl Mixer {
                 continue;
             }
 
-            if ch.buffer.is_empty() {
+            let buf_frames = ch.buffer.len() / 2;
+            if buf_frames == 0 {
                 ch.state = ChannelState::Idle;
                 continue;
             }
 
-            let vol_l = ch.config.volume_left;
-            let vol_r = ch.config.volume_right;
-            let fade = ch.fade_level >> FADE_FP_SHIFT;
+            // Precompute combined Q15 channel gain (volume * fade * master) once per
+            // buffer instead of performing 64-bit multiplications per sample. On the
+            // PSP's 32-bit MIPS R4000 this reduces the inner loop from 14 `mult`/`multu`
+            // instructions per stereo sample down to 2 `mult` instructions.
+            //
+            // Clamping effective gain to `[-0xFFFF, 0xFFFF]` guarantees `src * eff`
+            // never overflows `i32` for any `i16` input (`-32768 * 65535 > i32::MIN`).
+            let fade = (ch.fade_level >> FADE_FP_SHIFT) as i64;
+            let eff_l = ((((ch.config.volume_left as i64 * fade) >> 8) * master_vol) >> 15)
+                .clamp(-0xFFFF, 0xFFFF) as i32;
+            let eff_r = ((((ch.config.volume_right as i64 * fade) >> 8) * master_vol) >> 15)
+                .clamp(-0xFFFF, 0xFFFF) as i32;
 
-            // Mix this channel's samples into the output
             let stereo_samples = output.len() / 2;
-            for i in 0..stereo_samples {
-                let mut buf_pos = ch.position * 2; // stereo pairs
-
-                if buf_pos + 1 >= ch.buffer.len() {
-                    if ch.config.looping {
-                        ch.position = 0;
-                        buf_pos = 0;
-                    } else {
+            if eff_l == 0 && eff_r == 0 {
+                // Silent channel: advance playback cursor in O(1) without touching output.
+                if ch.config.looping {
+                    ch.position = (ch.position + stereo_samples) % buf_frames;
+                } else {
+                    ch.position += stereo_samples;
+                    if ch.position >= buf_frames {
+                        ch.position = buf_frames;
                         ch.state = ChannelState::Idle;
-                        break;
                     }
                 }
+            } else {
+                // Mix this channel's samples into the output using pure 32-bit fixed-point math
+                for out_pair in output.chunks_exact_mut(2) {
+                    if ch.position >= buf_frames {
+                        if ch.config.looping {
+                            ch.position = 0;
+                        } else {
+                            ch.state = ChannelState::Idle;
+                            break;
+                        }
+                    }
 
-                let src_l = ch.buffer[buf_pos] as i32;
-                let src_r = ch.buffer[buf_pos + 1] as i32;
+                    let buf_pos = ch.position * 2;
+                    let src_l = ch.buffer[buf_pos] as i32;
+                    let src_r = ch.buffer[buf_pos + 1] as i32;
 
-                // Apply channel volume, fade, and master volume.
-                // Use i64 intermediates to prevent overflow when
-                // src ~ 32000 and vol = 0x8000.
-                let mixed_l = (src_l as i64 * vol_l as i64 / 0x8000 * fade as i64 / 256
-                    * master_vol as i64
-                    / 0x8000)
-                    .clamp(i16::MIN as i64, i16::MAX as i64) as i16;
-                let mixed_r = (src_r as i64 * vol_r as i64 / 0x8000 * fade as i64 / 256
-                    * master_vol as i64
-                    / 0x8000)
-                    .clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+                    let mixed_l =
+                        ((src_l * eff_l) >> 15).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    let mixed_r =
+                        ((src_r * eff_r) >> 15).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
 
-                // Saturating add to output
-                let out_idx = i * 2;
-                output[out_idx] = output[out_idx].saturating_add(mixed_l);
-                output[out_idx + 1] = output[out_idx + 1].saturating_add(mixed_r);
+                    out_pair[0] = out_pair[0].saturating_add(mixed_l);
+                    out_pair[1] = out_pair[1].saturating_add(mixed_r);
 
-                ch.position += 1;
+                    ch.position += 1;
+                }
             }
 
             // Update fade
