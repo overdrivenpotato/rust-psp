@@ -51,7 +51,7 @@ Recent nightlies do **not** build the `psp` crate as of this writing. Run
 to produce an `EBOOT.PBP`. **All five binaries must be on your `PATH`.**
 
 ```bash
-# a) Build from this repo with cargo (any host OS; pin with --tag v1.1.1 or --rev <sha>)
+# a) Build from this repo with cargo (any host OS; pin with --tag v1.1.2 or --rev <sha>)
 cargo install --git https://github.com/AndrewAltimit/rust-psp cargo-psp --locked
 # b) Prebuilt binaries for Linux, macOS, and Windows (extract into a PATH directory):
 #    https://github.com/AndrewAltimit/rust-psp/releases
@@ -74,7 +74,7 @@ edition = "2024"
 
 [dependencies]
 psp = { git = "https://github.com/AndrewAltimit/rust-psp" }
-# Pin with  tag = "v1.1.1"  or  rev = "<sha>".
+# Pin with  tag = "v1.1.2"  or  rev = "<sha>".
 # Features: "kernel", "std", "embedded-graphics", "stub-only" (see docs/api-overview.md)
 ```
 

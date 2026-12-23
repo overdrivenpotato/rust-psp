@@ -9,13 +9,14 @@ unsafe extern "C" {
     fn __psp_lwmutex_delete(work: *mut u8) -> i32;
 }
 
-/// SceKernelLwMutexWork is 32 bytes (8 x u32).
+/// SceKernelLwMutexWork is 8 words. The firmware accesses it by word, so it
+/// is declared as words to be aligned for that.
 /// We use lazy initialization: first lock initializes the mutex.
-const LWMUTEX_WORK_SIZE: usize = 32;
+const LWMUTEX_WORK_WORDS: usize = 8;
 
 pub struct Mutex {
     // SceKernelLwMutexWork storage
-    work: UnsafeCell<[u8; LWMUTEX_WORK_SIZE]>,
+    work: UnsafeCell<[u32; LWMUTEX_WORK_WORDS]>,
     // Lazy initialization state: 0 = uninitialized, 1 = initialized, -1 = poisoned
     state: AtomicI32,
 }
@@ -26,7 +27,7 @@ unsafe impl Sync for Mutex {}
 impl Mutex {
     pub const fn new() -> Mutex {
         Mutex {
-            work: UnsafeCell::new([0u8; LWMUTEX_WORK_SIZE]),
+            work: UnsafeCell::new([0; LWMUTEX_WORK_WORDS]),
             state: AtomicI32::new(0),
         }
     }
@@ -71,8 +72,16 @@ impl Mutex {
 
     pub fn lock(&self) {
         self.ensure_init();
-        unsafe {
-            __psp_lwmutex_lock(self.work.get() as *mut u8, 1, core::ptr::null_mut());
+        let ret =
+            unsafe { __psp_lwmutex_lock(self.work.get() as *mut u8, 1, core::ptr::null_mut()) };
+        if ret < 0 {
+            // Not locked, e.g. because this thread already holds it. Returning
+            // would hand out a second guard to the same data. Abort rather
+            // than panic: the panic handler may need a mutex.
+            unsafe extern "C" {
+                fn __psp_abort() -> !;
+            }
+            unsafe { __psp_abort() };
         }
     }
 

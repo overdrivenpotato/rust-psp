@@ -140,7 +140,7 @@ Not published on crates.io (the `psp`/`cargo-psp` names there are upstream's). U
 |----------|---------|---------|
 | `main-ci.yml` | Push to main + `v*` tags + manual | Full CI, release binaries + GitHub Release (tags/manual), GitHub Pages deploy of `site/` (main) |
 | `build-tools.yml` | Called by the other two | Host tools for Linux, macOS, and Windows (GitHub-hosted runners) |
-| `pr-validation.yml` | Pull requests | Full CI + host tool builds + Claude (Opus 5.5) AI review + agent auto-fix |
+| `pr-validation.yml` | Pull requests | Full CI + host tool builds + Claude (Opus 5.6) AI review + agent auto-fix |
 
 `ci/run-ci.sh <stage|full>` runs the same stages locally. Full details: `docs/maintainers.md`.
 
@@ -164,7 +164,7 @@ When an agent opens or pushes to a PR targeting `main`:
 1. **Fork guard** blocks fork PRs from using self-hosted runners
 2. **CI** runs all 6 stages above
 3. **Host tools** builds `cargo-psp` and its helpers for Linux, macOS, and Windows (`build-tools.yml`, GitHub-hosted runners)
-4. **Claude AI review** (Opus 5.5) posts code review comments (via `github-agents pr-review --agent claude`)
+4. **Claude AI review** (Opus 5.6) posts code review comments (via `github-agents pr-review --agent claude`)
 5. **Agent review response** reads Claude feedback and auto-applies fixes (via `automation-cli review respond`, max 5 iterations)
 6. **Agent failure handler** auto-fixes CI failures if CI failed (via `automation-cli review failure`, max 5 iterations)
 7. **PR status summary** aggregates all results; CI or host tool failures fail it

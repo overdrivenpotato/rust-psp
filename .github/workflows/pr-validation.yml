@@ -164,7 +164,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          CLAUDE_MODEL: claude-opus-5-5
+          CLAUDE_MODEL: claude-opus-5-6
         run: |
           if ! command -v github-agents &>/dev/null; then
             echo "::warning::github-agents not found on PATH - skipping Claude review"

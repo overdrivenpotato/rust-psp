@@ -25,7 +25,7 @@ agent_priorities:
 
   # For reviewing PRs
   pr_reviews:
-    - claude      # Claude Opus 5.5 (CLAUDE_MODEL in pr-validation.yml)
+    - claude      # Claude Opus 5.6 (CLAUDE_MODEL in pr-validation.yml)
 
   # For implementing code fixes
   code_fixes:

@@ -71,7 +71,7 @@ CI stages, in order:
 ### PR agent pipeline
 
 - `fork-guard` blocks fork PRs from reaching the self-hosted runner.
-- `claude-review` posts an AI review with Claude Opus 5.5
+- `claude-review` posts an AI review with Claude Opus 5.6
   (`github-agents pr-review --agent claude`, model set by `CLAUDE_MODEL`).
   Reviews are advisory: if Claude is unavailable, the job warns and passes.
 - `agent-review-response` applies fixes from review feedback, and
