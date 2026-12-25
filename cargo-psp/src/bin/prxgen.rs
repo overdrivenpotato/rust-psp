@@ -17,6 +17,7 @@ const ELF_MACHINE_MIPS: u16 = 0x0008;
 
 const PRX_EXEC_TYPE: u16 = 0xFFA0;
 const PRX_SHT_REL: u32 = SHT_LOPROC | 0xA0;
+const PRX_SEGMENT_ALIGN: u32 = 0x10;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -35,6 +36,11 @@ struct Args {
         help = "Alternative name for .rodata.sceModuleInfo section"
     )]
     minfo: String,
+}
+
+fn align_up(value: usize, align: usize) -> usize {
+    let align = align.max(1);
+    value.div_ceil(align) * align
 }
 
 fn main() {
@@ -181,51 +187,107 @@ impl<'a> PrxBuilder<'a> {
         }
         .expect("failed to get module info");
 
-        // Merge all `LOAD` segments, as the PSP seems to only be able to handle one.
-        // This code assumes all segments appear sequentially, and start at zero.
+        let module_info_flags = module_info.sh_flags;
+        let module_info_addr = module_info.sh_addr;
+
         {
-            let load_segments = || {
-                self.program_headers
-                    .iter()
-                    .filter(|ph| ph.p_type == PT_LOAD)
-            };
+            // Merge all `LOAD` segments, as the PSP seems to only be able to handle one.
+            // The input ELF's segments can have different file-offset/vaddr biases
+            // when a segment requires more than the default 16-byte alignment (the
+            // linker inserts padding in the file). Lay out the merged segment by
+            // virtual address so one PT_LOAD maps every byte correctly, and keep
+            // p_offset congruent with p_vaddr for the resulting p_align.
+            let load_segments: Vec<_> = self
+                .program_headers
+                .iter()
+                .filter(|ph| ph.p_type == PT_LOAD)
+                .copied()
+                .collect();
 
-            let start_vaddr = load_segments()
-                .next()
-                .expect("program had no LOAD segments")
-                .p_vaddr;
-            assert_eq!(start_vaddr, 0);
+            let first_load = load_segments.first().expect("program had no LOAD segments");
+            assert_eq!(first_load.p_vaddr, 0);
 
-            let start_offset = load_segments().next().unwrap().p_offset;
+            let mut align = PRX_SEGMENT_ALIGN;
+            let mut mem_size = 0;
+            let mut file_size = 0;
+            for ph in &load_segments {
+                align = align.max(ph.p_align);
+                mem_size = mem_size.max(ph.p_vaddr + ph.p_memsz);
+                file_size = file_size.max(ph.p_vaddr + ph.p_filesz);
+            }
+            let segment_offset = align_up(first_load.p_offset as usize, align as usize) as u32;
 
-            let mem_size = load_segments()
-                .map(|ph| ph.p_offset + ph.p_memsz - start_offset)
-                .max()
-                .unwrap();
+            self.relayout(segment_offset, file_size, &load_segments);
 
-            let file_size = load_segments()
-                .map(|ph| ph.p_offset + ph.p_filesz - start_offset)
-                .max()
-                .unwrap();
-
+            let module_info_offset = segment_offset + module_info_addr;
             let program_header = &mut self.program_headers[0];
-            program_header.p_type = 1;
+            program_header.p_type = PT_LOAD;
+            program_header.p_offset = segment_offset;
             program_header.p_vaddr = 0;
             program_header.p_paddr = {
                 // Check if we are a kernel module.
-                if module_info.sh_flags & 0x100 != 0 {
-                    0x80000000 | module_info.sh_offset
+                if module_info_flags & 0x100 != 0 {
+                    0x80000000 | module_info_offset
                 } else {
-                    module_info.sh_offset
+                    module_info_offset
                 }
             };
             program_header.p_filesz = file_size;
             program_header.p_memsz = mem_size;
             program_header.p_flags = 5;
-            program_header.p_align = 0x10;
+            program_header.p_align = align;
         }
 
         self
+    }
+
+    /// Rebuild the file with one linearly mapped allocated segment while
+    /// preserving the non-allocated tail and updating section file offsets.
+    fn relayout(&mut self, segment_offset: u32, file_size: u32, load_segments: &[ProgramHeader]) {
+        let old_bytes = std::mem::take(&mut self.elf_bytes);
+        let first_offset = load_segments[0].p_offset;
+        let mut out = vec![0u8; segment_offset as usize];
+        out[..first_offset as usize].copy_from_slice(&old_bytes[..first_offset as usize]);
+
+        let new_end = segment_offset + file_size;
+        out.resize(new_end as usize, 0);
+        let mut old_end = 0;
+        for ph in load_segments {
+            let src_start = ph.p_offset as usize;
+            let src_end = src_start + ph.p_filesz as usize;
+            assert!(src_end <= old_bytes.len(), "LOAD segment exceeds ELF size");
+            old_end = old_end.max(ph.p_offset + ph.p_filesz);
+            let dst_start = (segment_offset + ph.p_vaddr) as usize;
+            let dst_end = dst_start + ph.p_filesz as usize;
+            out[dst_start..dst_end].copy_from_slice(&old_bytes[src_start..src_end]);
+        }
+
+        // Keep the non-allocated section data and section header table after
+        // the merged segment, shifting them by a constant if its end moved.
+        let tail_align = self
+            .section_headers
+            .iter()
+            .filter(|sh| sh.sh_flags & SHF_ALLOC == 0)
+            .map(|sh| sh.sh_addralign)
+            .max()
+            .unwrap_or(1)
+            .max(4);
+        let tail_padding =
+            (old_end as isize - new_end as isize).rem_euclid(tail_align as isize) as u32;
+        let new_tail_start = new_end + tail_padding;
+        let delta = new_tail_start as isize - old_end as isize;
+        out.resize(new_tail_start as usize, 0);
+        out.extend_from_slice(&old_bytes[old_end as usize..]);
+
+        for sh in &mut self.section_headers {
+            if sh.sh_flags & SHF_ALLOC != 0 {
+                sh.sh_offset = segment_offset + sh.sh_addr;
+            } else if sh.sh_offset >= old_end {
+                sh.sh_offset = (sh.sh_offset as isize + delta) as u32;
+            }
+        }
+        self.header.e_shoff = (self.header.e_shoff as isize + delta) as u32;
+        self.elf_bytes = out;
     }
 
     /// Write out the changes to a file.
