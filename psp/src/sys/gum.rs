@@ -1,7 +1,7 @@
 use crate::sys::{
     self,
     vfpu_context::{Context, MatrixSet},
-    MatrixMode, ScePspFMatrix4, ScePspFVector3, ScePspFVector4,
+    MatrixMode, ScePspFMatrix4, ScePspFVector3, ScePspFVector4, ScePspFQuaternion,
 };
 use core::{ffi::c_void, mem::MaybeUninit};
 
@@ -235,6 +235,8 @@ pub unsafe extern "C" fn sceGumLoadMatrix(m: &ScePspFMatrix4) {
     CURRENT_MATRIX_UPDATE = 1;
 }
 
+// Fixed version sourced from
+// https://forums.ps2dev.org/viewtopic.php?p=51714#p51714
 #[allow(non_snake_case)]
 #[no_mangle]
 pub unsafe extern "C" fn sceGumLookAt(
@@ -242,19 +244,39 @@ pub unsafe extern "C" fn sceGumLookAt(
     center: &ScePspFVector3,
     up: &ScePspFVector3,
 ) {
-    let mut t = gum_load_identity();
-    gum_look_at(&mut t, eye, center, up);
-
     get_context().prepare(MatrixSet::VMAT3, MatrixSet::VMAT0 | MatrixSet::VMAT1);
 
     vfpu_asm!(
-        "lv.q C000,  0({0})",
-        "lv.q C010, 16({0})",
-        "lv.q C020, 32({0})",
-        "lv.q C030, 48({0})",
-        "vmmul.q M100, M300, M000",
-        "vmmov.q M300, M100",
-        in(reg) (&t),
+        // load eye, center, up vectors
+        "lv.q C000, {eye}",
+        "lv.q C010, {center}",
+        "lv.q C020, {up}",
+
+        // forward = center - eye
+        "vsub.t R102, C010, C000",
+
+        // normalize forward
+        "vdot.t S033, R102, R102",
+        "vrsq.s S033, S033",
+        "vscl.t R102, R102, S033",
+
+        // side = forward cross up
+        "vcrsp.t R100, R102, C020",
+        "vdot.t S033, R100, R100",
+        "vrsq.s S033, S033",
+        "vscl.t R100, R100, S033",
+
+        // lup = side cross forward
+        "vcrsp.t R101, R100, R102",
+
+        "vneg.t R102, R102",
+
+        "vmidt.q M200",
+        "vneg.t C230, C000",
+        "vmmul.q M300, M100, M200",
+        eye = in(reg) eye,
+        center = in(reg) center,
+        up = in(reg) up,
         options(nostack),
     );
 
@@ -574,6 +596,51 @@ pub unsafe extern "C" fn sceGumRotateZYX(v: &ScePspFVector3) {
     sceGumRotateX(v.x);
 }
 
+/// Rotate using a Quaternion (x, y, z, w)
+///
+/// # Parameters
+///
+/// - `q`: [`ScePspFQuaternion`] rotation
+#[allow(non_snake_case)]
+#[no_mangle]
+pub unsafe extern "C" fn sceGumRotate(q: &ScePspFQuaternion) {
+    get_context().prepare(MatrixSet::VMAT3, MatrixSet::VMAT0 | MatrixSet::VMAT1);
+
+    vfpu_asm!(
+        // Load q = [qx, qy, qz, qw] into C100 and conjugate q* = [-qx, -qy, -qz, qw] into C110
+        "lv.q C100, {}",
+        "vneg.t C110, C100",
+        "vmov.s S113, S103",
+
+        // Initialize M000 as 4x4 identity
+        "vmidt.q M000",
+
+        // Column 0: C000 = (q * C000) * q*
+        "vqmul.q C120, C100, C000",
+        "vqmul.q C000, C120, C110",
+
+        // Column 1: C010 = (q * C010) * q*
+        "vqmul.q C120, C100, C010",
+        "vqmul.q C010, C120, C110",
+
+        // Column 2: C020 = (q * C020) * q*
+        "vqmul.q C120, C100, C020",
+        "vqmul.q C020, C120, C110",
+
+        // Multiply M100 = M300 * M000 and store back to M300
+        "vmmul.q M100, M300, M000",
+        "vmmov.q M300, M100",
+
+        in(reg) q,
+        options(nostack),
+    );
+
+    CURRENT_MATRIX_UPDATE = 1;
+}
+
+
+
+
 /// Scale matrix
 ///
 /// # Note
@@ -678,96 +745,6 @@ pub unsafe extern "C" fn sceGumUpdateMatrix() {
     }
 }
 
-fn gum_normalize(v: &mut ScePspFVector3) {
-    let l = crate::math::sqrtf((v.x * v.x) + (v.y * v.y) + (v.z * v.z));
-
-    if l > EPSILON {
-        let il = 1.0 / l;
-
-        v.x *= il;
-        v.y *= il;
-        v.z *= il;
-    }
-}
-
-fn gum_cross_product(a: &ScePspFVector3, b: &ScePspFVector3) -> ScePspFVector3 {
-    ScePspFVector3 {
-        x: a.y * b.z - a.z * b.y,
-        y: a.z * b.x - a.x * b.z,
-        z: a.x * b.y - a.y * b.x,
-    }
-}
-
-unsafe fn gum_look_at(
-    mat: &mut ScePspFMatrix4,
-    eye: &ScePspFVector3,
-    center: &ScePspFVector3,
-    up: &ScePspFVector3,
-) {
-    let mut forward = ScePspFVector3 {
-        x: center.x - eye.x,
-        y: center.y - eye.y,
-        z: center.z - eye.z,
-    };
-
-    gum_normalize(&mut forward);
-
-    let mut side = gum_cross_product(&forward, up);
-    gum_normalize(&mut side);
-
-    let lup = gum_cross_product(&side, &forward);
-
-    let mut t = gum_load_identity();
-
-    t.x.x = side.x;
-    t.y.x = side.y;
-    t.z.x = side.z;
-
-    t.x.y = lup.x;
-    t.y.y = lup.y;
-    t.z.y = lup.z;
-
-    t.x.z = -forward.x;
-    t.y.z = -forward.y;
-    t.z.z = -forward.z;
-
-    let ieye = ScePspFVector3 {
-        x: -eye.x,
-        y: -eye.y,
-        z: -eye.z,
-    };
-
-    let mut mat = gum_mult_matrix(mat, &t);
-    gum_translate(&mut mat, &ieye);
-}
-
-unsafe fn gum_translate(m: &mut ScePspFMatrix4, v: &ScePspFVector3) {
-    get_context().prepare(
-        MatrixSet::empty(),
-        MatrixSet::VMAT0 | MatrixSet::VMAT1 | MatrixSet::VMAT2,
-    );
-
-    vfpu_asm!(
-        "lv.q C100,  0({m})",
-        "lv.q C110, 16({m})",
-        "lv.q C120, 32({m})",
-        "lv.q C130, 48({m})",
-
-        "vmidt.q M000",
-        "lv.q    C200, {v}",
-        "vmov.t  C030, C200",
-        "vmmul.q M200, M100, M000",
-
-        "sv.q C200,  0({m})",
-        "sv.q C210, 16({m})",
-        "sv.q C220, 32({m})",
-        "sv.q C230, 48({m})",
-
-        m = in(reg) m,
-        v = in(reg) v,
-        options(nostack),
-    );
-}
 
 unsafe fn gum_load_identity() -> ScePspFMatrix4 {
     get_context().prepare(MatrixSet::empty(), MatrixSet::VMAT0);

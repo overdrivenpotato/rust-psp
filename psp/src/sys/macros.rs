@@ -4,6 +4,7 @@ use crate::sys::SceStubLibraryEntry;
 /// A macro that enables the use of `concat!` inside the `#[link_section = ...]`
 /// attribute.
 #[cfg(target_os = "psp")]
+#[macro_export]
 macro_rules! link_section_concat {
     ($(#[link_section = $section:expr] $item:item)*) => {
         $(
@@ -33,12 +34,12 @@ macro_rules! link_section_concat {
 /// more.
 #[cfg(target_os = "psp")]
 #[derive(Copy, Clone)]
-pub(crate) struct Stub {
+pub struct Stub {
     // These are never read, but need to be written into as static items.
     #[allow(dead_code)]
-    pub(crate) lib_addr: &'static SceStubLibraryEntry,
+    pub lib_addr: &'static SceStubLibraryEntry,
     #[allow(dead_code)]
-    pub(crate) nid_addr: &'static u32,
+    pub nid_addr: &'static u32,
 }
 
 /// Calculate the padded length for a library name.
@@ -70,6 +71,7 @@ pub const fn lib_name_bytes<const T: usize>(name: &str) -> [u8; T] {
 }
 
 /// A complex macro used to define and link a PSP system library.
+#[macro_export]
 macro_rules! psp_extern {
     // Generate body with default ABI.
     (__BODY $name:ident ($($arg:ident : $arg_ty:ty),*) $(-> $ret:ty)?) => {{

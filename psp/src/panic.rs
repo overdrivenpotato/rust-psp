@@ -112,7 +112,10 @@ fn rust_panic_with_hook(payload: &mut dyn BoxMeUp) -> ! {
     }
 
     payload.get(); // populate the payload's string
-    dprintln!("{}", payload);
+
+    let panic_string = alloc::format!("{}\n\0", payload);
+    unsafe { sys::sceIoWrite(sys::SceUid(2), panic_string.as_ptr() as _, panic_string.len()) };
+    dprint!("{}", panic_string);
 
     if panics > 1 {
         // If a thread panics while it's already unwinding then we

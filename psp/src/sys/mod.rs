@@ -32,7 +32,7 @@
 use core::{mem, ptr};
 
 #[macro_use]
-mod macros;
+pub mod macros;
 
 mod ctrl;
 pub use ctrl::*;
