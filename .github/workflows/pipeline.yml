@@ -5,12 +5,6 @@ on:
     - master
     - gh-actions-migration
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "**/LICENSE"
-      - .github/FUNDING.yml
-      - .editorconfig
-      - .gitignore
 
 jobs:
   build:
